@@ -187,7 +187,7 @@ yacl = { version = "3.9.7+26.1-neoforge", range = ["3"] }
 # renovate: datasource=maven depName=net.fabricmc.fabric-api:fabric-api registryUrl=https://maven.fabricmc.net versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+(?<compatibility>.+)$
 fabric_api = { version = "0.161.0+26.2", range = "*" }
 # renovate: datasource=maven depName=com.terraformersmc:modmenu registryUrl=https://maven.terraformersmc.com/releases
-modmenu.version = "20.0.3"
+modmenu.version = "20.0.4"
 # renovate: datasource=maven depName=dev.isxander:yet-another-config-lib registryUrl=https://maven.isxander.dev/releases versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+(?<compatibility>.+)$
 yacl = { version = "3.9.7+26.2-fabric", range = ["3"] }
 
