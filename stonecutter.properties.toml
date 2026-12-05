@@ -90,7 +90,7 @@ java = { version = "25", range = ["25"] }
 
 [fabric."1.20.1".deps]
 # renovate: datasource=maven depName=net.fabricmc.fabric-api:fabric-api registryUrl=https://maven.fabricmc.net versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+(?<compatibility>.+)$
-fabric_api = { version = "0.92.12+1.20.1", range = "*" }
+fabric_api = { version = "0.92.13+1.20.1", range = "*" }
 # renovate: datasource=maven depName=com.terraformersmc:modmenu registryUrl=https://maven.terraformersmc.com/releases
 modmenu.version = "7.2.2"
 # renovate: datasource=maven depName=dev.isxander:yet-another-config-lib registryUrl=https://maven.isxander.dev/releases versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+(?<compatibility>.+)$
@@ -116,7 +116,7 @@ yacl = { version = "3.6.6+1.20.6-fabric", range = ["3"] }
 
 [fabric."1.21.1".deps]
 # renovate: datasource=maven depName=net.fabricmc.fabric-api:fabric-api registryUrl=https://maven.fabricmc.net versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+(?<compatibility>.+)$
-fabric_api = { version = "0.116.18+1.21.1", range = "*" }
+fabric_api = { version = "0.116.19+1.21.1", range = "*" }
 # renovate: datasource=maven depName=com.terraformersmc:modmenu registryUrl=https://maven.terraformersmc.com/releases
 modmenu.version = "11.0.5"
 # renovate: datasource=maven depName=dev.isxander:yet-another-config-lib registryUrl=https://maven.isxander.dev/releases versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+(?<compatibility>.+)$
@@ -152,7 +152,7 @@ yacl = { version = "3.8.2+1.21.6-neoforge", range = ["3"] }
 
 [fabric."1.21.11".deps]
 # renovate: datasource=maven depName=net.fabricmc.fabric-api:fabric-api registryUrl=https://maven.fabricmc.net versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+(?<compatibility>.+)$
-fabric_api = { version = "0.141.6+1.21.11", range = "*" }
+fabric_api = { version = "0.141.7+1.21.11", range = "*" }
 # renovate: datasource=maven depName=com.terraformersmc:modmenu registryUrl=https://maven.terraformersmc.com/releases
 modmenu.version = "15.0.2"
 # renovate: datasource=maven depName=dev.isxander:yet-another-config-lib registryUrl=https://maven.isxander.dev/releases versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+(?<compatibility>.+)$
@@ -169,7 +169,7 @@ yacl = { version = "3.8.2+1.21.11-neoforge", range = ["3"] }
 
 [fabric."26.1.2".deps]
 # renovate: datasource=maven depName=net.fabricmc.fabric-api:fabric-api registryUrl=https://maven.fabricmc.net versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+(?<compatibility>.+)$
-fabric_api = { version = "0.155.3+26.1.2", range = "*" }
+fabric_api = { version = "0.155.4+26.1.2", range = "*" }
 # renovate: datasource=maven depName=com.terraformersmc:modmenu registryUrl=https://maven.terraformersmc.com/releases
 modmenu.version = "18.0.2"
 # renovate: datasource=maven depName=dev.isxander:yet-another-config-lib registryUrl=https://maven.isxander.dev/releases versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+(?<compatibility>.+)$
@@ -185,7 +185,7 @@ yacl = { version = "3.9.7+26.1-neoforge", range = ["3"] }
 
 [fabric."26.2".deps]
 # renovate: datasource=maven depName=net.fabricmc.fabric-api:fabric-api registryUrl=https://maven.fabricmc.net versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+(?<compatibility>.+)$
-fabric_api = { version = "0.161.0+26.2", range = "*" }
+fabric_api = { version = "0.161.1+26.2", range = "*" }
 # renovate: datasource=maven depName=com.terraformersmc:modmenu registryUrl=https://maven.terraformersmc.com/releases
 modmenu.version = "20.0.4"
 # renovate: datasource=maven depName=dev.isxander:yet-another-config-lib registryUrl=https://maven.isxander.dev/releases versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+(?<compatibility>.+)$
