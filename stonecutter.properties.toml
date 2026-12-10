@@ -82,7 +82,7 @@ minecraft = { version = "26.1.2", range = ["26", "26.2"] }
 java = { version = "25", range = ["25"] }
 
 ["26.2".publish]
-minecraft = ["26.2", "26.3"]
+minecraft = ["26.2", "26.3", "26.4"]
 
 ["26.2".deps]
 minecraft = { version = "26.2", range = ["26.2", "27"] }
