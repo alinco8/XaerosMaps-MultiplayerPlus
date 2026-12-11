@@ -88,12 +88,6 @@ dependencies {
     modImplementation("dev.isxander:yet-another-config-lib:${prop("deps.yacl.version")}")
 }
 
-sourceSets {
-    named("main") {
-        resources.setSrcDirs(listOf(layout.buildDirectory.dir("generated/stonecutter/main/resources")))
-    }
-}
-
 java {
     withSourcesJar()
     toolchain {
