@@ -1,10 +1,11 @@
 package dev.alinco8.xmmp.core.io
 
 import java.nio.channels.FileChannel
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import kotlin.io.path.createDirectories
-import kotlin.io.path.exists
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -13,7 +14,10 @@ import kotlinx.coroutines.withContext
 
 class FileChannelPool(
     private val maxOpen: Int,
+    private val io: CoroutineDispatcher,
 ) {
+    constructor(maxOpen: Int) : this(maxOpen, Dispatchers.IO)
+
     private class Entry(val channel: FileChannel) {
         var refCount: Int = 0
     }
@@ -21,11 +25,12 @@ class FileChannelPool(
     private val mutex = Mutex()
     private val open = LinkedHashMap<Path, Entry>(16, 0.75f, true)
 
-    suspend fun <T> useInIO(path: Path, create: Boolean, block: (FileChannel?) -> T): T {
-        val entry = acquire(path, create) ?: return block(null)
+    suspend fun <T> useInIO(path: Path, create: Boolean, block: (FileChannel?) -> T): T = withContext(io) {
+        // Keep ownership and cleanup inside the IO context, including on cancellation.
+        val entry = acquire(path, create) ?: return@withContext block(null)
 
         try {
-            return withContext(Dispatchers.IO) { block(entry.channel) }
+            block(entry.channel)
         } finally {
             withContext(NonCancellable) { release(entry) }
         }
@@ -37,16 +42,15 @@ class FileChannelPool(
             return@withLock it
         }
 
-        if (!create && !path.exists()) return@withLock null
-
-        val channel = withContext(Dispatchers.IO) {
+        val channel = if (create) {
             path.parent.createDirectories()
-            FileChannel.open(
-                path,
-                StandardOpenOption.CREATE,
-                StandardOpenOption.READ,
-                StandardOpenOption.WRITE,
-            )
+            FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE)
+        } else {
+            try {
+                FileChannel.open(path, StandardOpenOption.READ, StandardOpenOption.WRITE)
+            } catch (_: NoSuchFileException) {
+                return@withLock null
+            }
         }
 
         Entry(channel).also {
@@ -72,8 +76,10 @@ class FileChannelPool(
         }
     }
 
-    suspend fun close() = mutex.withLock {
-        open.values.forEach { runCatching { it.channel.close() } }
-        open.clear()
+    suspend fun close() = withContext(io) {
+        mutex.withLock {
+            open.values.forEach { runCatching { it.channel.close() } }
+            open.clear()
+        }
     }
 }
