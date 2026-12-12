@@ -1,5 +1,11 @@
 package dev.alinco8.xmmp.io
 
+//? if >=1.21.11 {
+/*import net.minecraft.resources.Identifier
+*///? } else {
+import net.minecraft.resources.ResourceLocation as Identifier
+//? }
+
 import dev.alinco8.xmmp.core.MC_CHUNK_SIZE
 import dev.alinco8.xmmp.XMMP.LOGGER
 import dev.alinco8.xmmp.core.network.XMMPStreamCodec

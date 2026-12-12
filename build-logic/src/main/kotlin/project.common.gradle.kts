@@ -64,6 +64,11 @@ fletchingTable {
 dependencies {
     fletchingTable.minecraft = minecraft
 
+    propOrNull("deps.unified_worldmap.file")?.let { file ->
+        // The import reads the format through Unified when it is installed on the server.
+        compileOnly("curse.maven:unified-xaero-worldmap-1704237:$file")
+    }
+
     modImplementation(
         "xaero.lib:xaerolib-$loader-${propOrNull("deps.xaero_lib.mc") ?: minecraft}:${
             prop(

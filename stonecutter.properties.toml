@@ -87,6 +87,7 @@ minecraft = ["26.2", "26.3", "26.4"]
 ["26.2".deps]
 minecraft = { version = "26.2", range = ["26.2", "27"] }
 java = { version = "25", range = ["25"] }
+unified_worldmap.file = "9934399"
 
 [fabric."1.20.1".deps]
 # renovate: datasource=maven depName=net.fabricmc.fabric-api:fabric-api registryUrl=https://maven.fabricmc.net versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+(?<compatibility>.+)$

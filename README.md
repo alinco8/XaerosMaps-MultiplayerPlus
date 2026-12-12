@@ -70,7 +70,22 @@ Suggestions for other features are very welcome!
 ## ⚙️ Configuration
 
 Many of this mod's settings can be customized. You can change them in the in-game settings screen
-(powered by YACL) or by editing the config file directly
+(powered by YACL) or by editing the config file directly.
+
+The server documents its download budgets, prefetch limits, cache sizes and log interval in the
+`[performance]` section of `config/xmmp-server.toml`. Existing settings and comments are kept when
+that section is added.
+
+### Import rendered tiles from Unified Xaero Worldmap
+
+On the Minecraft 26.2+ mod build, XMMP can fill gaps in its surface map using rendered Overworld
+tiles from Unified Xaero Worldmap. The import needs a compatible Unified installation on the server
+and reads the format used by Unified 2.1.2 for Minecraft 26.3. It leaves existing XMMP tiles intact.
+
+Finish the Unified render, put `X Z` (region coordinates) or `all` on the first line of
+`xmmp/import-unified-surface.txt` inside the world folder, then restart the server. XMMP renames
+the request after a successful import. Set `enableUnifiedSurfaceImport = false` under
+`[performance]` to leave the request pending.
 
 ## 🫶 Support
 

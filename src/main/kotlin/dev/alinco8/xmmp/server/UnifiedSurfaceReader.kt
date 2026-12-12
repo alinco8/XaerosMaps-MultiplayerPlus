@@ -1,5 +1,7 @@
 package dev.alinco8.xmmp.server
 
+//? if >=26.2 {
+/*import dev.alinco8.xmmp.core.common.ServerHost
 import dev.alinco8.xmmp.core.MC_CHUNK_SIZE
 import dev.alinco8.xmmp.core.MC_REGION_SIZE
 import dev.alinco8.xmmp.io.TilePayloadCodec
@@ -42,9 +44,7 @@ internal object UnifiedSurfaceReader {
     private const val INLINE_OVERLAY_STATE = 1 shl 10
     private val voidBiome = Identifier.parse("minecraft:the_void")
 
-    data class Tiles(val payloads: Map<Int, ByteArray>, val rejected: Int)
-
-    fun read(path: Path, missing: BitSet): Tiles {
+    fun read(path: Path, missing: BitSet): ServerHost.GeneratedSurface {
         val regionBytes = DataInputStream(Files.newInputStream(path).buffered()).use { input ->
             require(input.readInt() == UXR_MAGIC && input.readUnsignedByte() == UXR_VERSION) {
                 "Unsupported Unified region header"
@@ -82,7 +82,7 @@ internal object UnifiedSurfaceReader {
                 put(index, payload)
             }
         }
-        return Tiles(payloads, rejected)
+        return ServerHost.GeneratedSurface(payloads, rejected)
     }
 
     private fun encodeTile(tile: ByteArray): ByteArray = DataInputStream(ByteArrayInputStream(tile)).use { input ->
@@ -146,3 +146,4 @@ internal object UnifiedSurfaceReader {
         return state
     }
 }
+*///? }
