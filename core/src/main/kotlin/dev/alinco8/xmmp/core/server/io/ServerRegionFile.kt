@@ -131,9 +131,12 @@ class RegionFile internal constructor(
     private fun index(localChunkX: Int, localChunkZ: Int) =
         localChunkX * MC_REGION_SIZE + localChunkZ
 
-    suspend fun regionRevision() = ioMutex.withLock {
-        ensureHeader()
-        maxRevision.get().takeIf { it != 0L }
+    suspend fun regionRevision(): Long? {
+        cachedRegionRevision()?.let { return it }
+        return ioMutex.withLock {
+            ensureHeader()
+            cachedRegionRevision()
+        }
     }
 
     fun cachedRegionRevision() = maxRevision.get().takeIf { it != 0L }
