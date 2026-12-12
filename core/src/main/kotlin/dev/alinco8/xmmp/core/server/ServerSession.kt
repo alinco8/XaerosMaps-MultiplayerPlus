@@ -17,11 +17,14 @@ import dev.alinco8.xmmp.core.network.packet.S2CHandshake
 import dev.alinco8.xmmp.core.network.packet.S2CRegionIndex
 import dev.alinco8.xmmp.core.network.packet.S2CRegionSyncDone
 import dev.alinco8.xmmp.core.network.packet.S2CUploadAck
+import dev.alinco8.xmmp.core.server.io.RegionPayloadCache
 import dev.alinco8.xmmp.core.server.io.ServerRegionStore
 import dev.alinco8.xmmp.core.server.network.ServerPacketHandlers
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.BitSet
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.LockSupport
@@ -29,12 +32,19 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 
 class ServerSession(
     private val serverConfig: ServerConfig,
@@ -45,10 +55,15 @@ class ServerSession(
     val handlers = ServerPacketHandlers(this)
 
     private val pool = FileChannelPool(64)
+    private val payloadCache = RegionPayloadCache()
 
     private val dispatcher = TickDispatcher()
     private val rootJob = SupervisorJob()
     private val scope = CoroutineScope(dispatcher + rootJob)
+    private val downloadBudget = ServerDownloadBudget()
+    private val mapIo = Dispatchers.IO.limitedParallelism(4)
+    private var lastSyncReport = System.nanoTime()
+    private val nearbyRegionsByDimension = HashMap<ResourceId, Map<RegionKey, Double>>()
 
     private val playerStates = ConcurrentHashMap<UUID, PlayerState>()
     private val regionStores =
@@ -56,6 +71,26 @@ class ServerSession(
 
     init {
         Files.createDirectories(worldDataDir)
+        LOGGER.info("XMMP RagCity server fix 7: opt-in Unified surface import; max player 512 KiB/s, max global 1024 KiB/s")
+
+        scope.launch {
+            val overworld = ResourceId("minecraft", "overworld")
+            try {
+                UnifiedSurfaceImport(worldDataDir, host).run(
+                    { getRegionStore(overworld, SyncLayer.SURFACE) },
+                    { region, chunks ->
+                        for (state in playerStates.values) {
+                            if (state.enableWorldMapSync && state.syncedDimension == overworld)
+                                state.outbound.enqueueGeneratedRegion(SyncLayer.SURFACE, region, chunks)
+                        }
+                    },
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LOGGER.warn("XMMP Unified import could not start or finish", e)
+            }
+        }
 
         scope.launch {
             while (isActive) {
@@ -80,12 +115,54 @@ class ServerSession(
             .resolve(dimension.path)
 
         return regionStores.computeIfAbsent(dimension to layer) {
-            ServerRegionStore(pool, layer.dirName(dimensionDir))
+            ServerRegionStore(pool, layer.dirName(dimensionDir), payloadCache)
         }
     }
 
     fun onTickPost() {
+        val tickStart = System.nanoTime()
+        val elapsed = downloadBudget.beginTick(tickStart, host.getAverageTickWorkNanos(), host.getTargetTickNanos())
+        if (elapsed != null) {
+            playerStates.values.forEach { state ->
+                state.downloadAllowance.update(tickStart, elapsed, state.downloadSentInFlight, downloadBudget.serverHealthy)
+            }
+        }
+        nearbyRegionsByDimension.clear()
         dispatcher.pump()
+        val now = System.nanoTime()
+        if (now - lastSyncReport >= 30.seconds.inWholeNanoseconds) {
+            val intervalMillis = (now - lastSyncReport) / 1_000_000
+            lastSyncReport = now
+            playerStates.forEach { (id, state) ->
+                val queued = state.outbound.size()
+                if (state.downloadChunksSent > 0 || state.downloadChunksAcked > 0 || queued > 0 ||
+                    state.downloadSentInFlight > 0 || state.telemetry.download.hasActivity) {
+                    LOGGER.info(
+                        "XMMP download player={} interval_ms={} chunks={} acked={} payload_KiB={} queued={} awaiting_ack={} player_KiB_s={} global_KiB_s={} tps={} mspt={} {}",
+                        id, intervalMillis, state.downloadChunksSent, state.downloadChunksAcked,
+                        state.downloadPayloadBytesSent / 1024, queued, state.downloadSentInFlight,
+                        state.downloadAllowance.bytes.rate / 1024, downloadBudget.globalRate / 1024,
+                        kotlin.math.round(downloadBudget.tps * 10) / 10, kotlin.math.round(downloadBudget.mspt * 10) / 10,
+                        state.telemetry.download.drainReport(now)
+                    )
+                }
+                state.telemetry.upload.drainReport()?.let { report ->
+                    LOGGER.info("XMMP upload player={} interval_ms={} {}", id, intervalMillis, report)
+                }
+                state.downloadChunksSent = 0
+                state.downloadChunksAcked = 0
+                state.downloadPayloadBytesSent = 0
+            }
+        }
+    }
+
+    private fun regionPriority(playerId: UUID, dimension: ResourceId): RegionPriority {
+        val nearby = nearbyRegionsByDimension.getOrPut(dimension) {
+            RegionPriority.nearbyRegions(host.listPlayers().mapNotNull { id ->
+                if (host.getDimension(id) == dimension) host.getPlayerChunkPosition(id) else null
+            })
+        }
+        return RegionPriority(host.getPlayerChunkPosition(playerId), nearby)
     }
 
     fun onPlayerJoin(playerId: UUID) {
@@ -111,7 +188,11 @@ class ServerSession(
         val state = playerStates[playerId] ?: return
 
         state.syncedDimension = null
+        state.downloadGeneration++
+        state.downloadReadJob?.cancel()
+        state.failedDownloadRegions.clear()
         state.outbound.clear()
+        state.telemetry.download.resumeFromCredit(System.nanoTime())
     }
 
     fun onPlayerLeave(playerId: UUID) {
@@ -131,6 +212,8 @@ class ServerSession(
 
     fun onHandshake(playerId: UUID, packet: C2SHandshake) {
         val state = playerStates[playerId] ?: return
+        if (state.downloadHandshakeReceived) return
+        state.downloadHandshakeReceived = true
 
         state.enableWorldMapSync = packet.enableWorldMapSync
         state.downloadCredits = CreditWindow(
@@ -141,25 +224,35 @@ class ServerSession(
 
     fun onDimensionSync(playerId: UUID, syncId: Int) {
         val playerState = getPlayerState(playerId)
+        if (!playerState.downloadHandshakeReceived || !playerState.enableWorldMapSync) return
         val dimension = host.getDimension(playerId) ?: return
 
         playerState.outbound.clear()
+        playerState.telemetry.download.resumeFromCredit(System.nanoTime())
+        playerState.downloadGeneration++
+        playerState.downloadReadJob?.cancel()
+        playerState.failedDownloadRegions.clear()
         playerState.syncedDimension = dimension
         playerState.syncId = syncId
         playerState.outbound.signal()
+        val generation = playerState.downloadGeneration
 
         playerState.scope.launch {
             val syncCaves = serverConfig.shared.syncCaves
             SyncLayer.entries.forEach { layer ->
                 if (!syncCaves && layer == SyncLayer.FULL_CAVE) return@forEach
 
-                host.sendToPlayer(
-                    playerId, S2CRegionIndex(
-                        dimension,
-                        layer,
-                        getRegionStore(dimension, layer).listRegionRevisions()
-                    )
-                )
+                val priority = regionPriority(playerId, dimension)
+                val ordered = withContext(mapIo) {
+                    getRegionStore(dimension, layer).listRegionRevisions()
+                        .entries
+                        .map { it to priority.score(it.key) }
+                        .sortedBy { it.second }
+                        .associateTo(LinkedHashMap()) { (entry, _) -> entry.key to entry.value }
+                }
+                if (playerState.downloadGeneration != generation || playerState.syncedDimension != dimension)
+                    return@launch
+                host.sendToPlayer(playerId, S2CRegionIndex(dimension, layer, ordered))
             }
         }
     }
@@ -190,6 +283,8 @@ class ServerSession(
                 playerId
             )
             host.disconnectPlayer(playerId, "[XMMP] Upload window exceeded")
+        } else {
+            state.telemetry.upload.recordReceived(upload.payload.size)
         }
     }
 
@@ -201,102 +296,236 @@ class ServerSession(
             batch.add(first)
             while (batch.size < maxBatch) batch += state.uploads.tryReceive().getOrNull() ?: break
 
+            val limitStart = System.nanoTime()
             state.uploadLimiter.waitForTokens(batch.size.toDouble())
 
+            val validateStart = System.nanoTime()
             val syncCaves = serverConfig.shared.syncCaves
-            val targets = batch.filter {
-                (syncCaves || it.layer != SyncLayer.FULL_CAVE)
-            }
+            val targets = if (syncCaves) batch else batch.filter { it.layer != SyncLayer.FULL_CAVE }
             val validated = if (serverConfig.enableChunkValidation)
                 targets.filter { host.validateChunkBytes(it.payload) } else targets
 
-            for (upload in validated) {
-                try {
-                    val dimension = upload.dimension
-
-                    getRegionStore(dimension, upload.layer).writeChunk(
-                        upload.chunkPos,
-                        upload.payload
-                    )
-                        ?: continue
-
-                    for (playerId in host.listPlayers()) {
-                        if (playerId == uploaderId) continue
-
-                        val s = playerStates[playerId] ?: continue
-                        if (!s.enableWorldMapSync || s.syncedDimension != dimension) continue
-
-                        s.outbound.enqueueChunk(upload.layer, upload.chunkPos)
+            val stageStart = System.nanoTime()
+            val changed = if (validated.isEmpty()) emptyList() else withContext(Dispatchers.IO) {
+                validated.filter { upload ->
+                    try {
+                        getRegionStore(upload.dimension, upload.layer).writeChunk(upload.chunkPos, upload.payload) != null
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        LOGGER.error("Failed to process upload from player {} for chunk {}", uploaderId, upload.chunkPos, e)
+                        false
                     }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    LOGGER.error(
-                        "Failed to process upload from player {} for chunk at ({}, {})",
-                        uploaderId,
-                        upload.chunkPos.globalX,
-                        upload.chunkPos.globalZ,
-                        e
-                    )
+                }
+            }
+            val stagedAt = System.nanoTime()
+            for (upload in changed) {
+                for ((playerId, s) in playerStates) {
+                    if (playerId == uploaderId || !s.enableWorldMapSync || s.syncedDimension != upload.dimension) continue
+                    s.outbound.enqueueLiveChunk(upload.layer, upload.chunkPos)
                 }
             }
 
             host.sendToPlayer(uploaderId, S2CUploadAck(batch.last().seq))
+            state.telemetry.upload.recordProcessed(
+                batch.size, targets.size - validated.size, changed.size,
+                validateStart - limitStart, stageStart - validateStart, stagedAt - stageStart,
+            )
             batch.clear()
         }
     }
 
-    private suspend fun runDownloadWorker(playerId: UUID, state: PlayerState) {
-        while (true) {
-            state.outbound.awaitSignal()
+    private sealed interface PreparedDownload {
+        data class Chunk(val packet: S2CChunkData) : PreparedDownload
+        data class Done(val packet: S2CRegionSyncDone) : PreparedDownload
+        data class Missing(val item: Outbound.Chunk) : PreparedDownload
+    }
 
-            while (true) {
-                val dimension = state.syncedDimension ?: break
-                val credits = state.downloadCredits
-                if (!credits.tryAcquire()) break
+    private class DownloadBatch(
+        val items: List<Outbound.Item>,
+        val selectedNanos: Long,
+        val scheduledAt: Long,
+        val ready: Deferred<ReadDownloadBatch>,
+    ) {
+        var reservedCredits = items.size
+    }
 
-                val item = state.outbound.poll() ?: run {
-                    credits.release(1)
-                    break
-                }
+    private data class ReadDownloadBatch(
+        val packets: List<PreparedDownload>,
+        val startedAt: Long,
+        val finishedAt: Long,
+    )
 
+    private fun CoroutineScope.prefetchDownloadBatch(
+        playerId: UUID,
+        state: PlayerState,
+        dimension: ResourceId,
+        credits: CreditWindow,
+    ): DownloadBatch? {
+        if (state.outbound.size() == 0 || credits.available < 1 || host.getDimension(playerId) != dimension)
+            return null
+
+        val selectionStart = System.nanoTime()
+        state.outbound.beginBatch(regionPriority(playerId, dimension))
+        val batch = ArrayList<Outbound.Item>(ServerDownloadBudget.PREFETCH_CHUNKS)
+        while (batch.size < ServerDownloadBudget.PREFETCH_CHUNKS && credits.tryAcquire()) {
+            val item = state.outbound.poll()
+            if (item == null) {
+                credits.release(1)
+                break
+            }
+            batch.add(item)
+        }
+        if (batch.isEmpty()) return null
+
+        val scheduledAt = System.nanoTime()
+        val ready = async(Dispatchers.IO) {
+            val startedAt = System.nanoTime()
+            val packets = batch.map { item ->
                 when (item) {
                     is Outbound.Chunk -> {
-                        val data =
+                        val data = try {
                             getRegionStore(dimension, item.layer).readChunkWithRevision(item.pos)
-                                ?: run {
-                                    credits.release(1)
-                                    continue
-                                }
-
-                        state.downloadLimiter.waitForTokens(1.0)
-                        host.sendToPlayer(
-                            playerId,
-                            S2CChunkData(
-                                dimension,
-                                item.layer,
-                                item.pos,
-                                data.second,
-                                data.first
-                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            LOGGER.warn("XMMP failed reading map chunk {} for player {}", item.pos, playerId, e)
+                            null
+                        }
+                        if (data == null) PreparedDownload.Missing(item)
+                        else PreparedDownload.Chunk(
+                            S2CChunkData(dimension, item.layer, item.pos, data.second, data.first)
                         )
                     }
-
-                    is Outbound.Done -> {
-                        credits.release(1)
-                        host.sendToPlayer(
-                            playerId,
-                            S2CRegionSyncDone(
-                                dimension,
-                                item.layer,
-                                item.region,
-                                item.revision,
-                                item.syncId
-                            )
-                        )
-                    }
+                    is Outbound.Done -> PreparedDownload.Done(
+                        S2CRegionSyncDone(dimension, item.layer, item.region, item.revision, item.syncId)
+                    )
                 }
             }
+            ReadDownloadBatch(packets, startedAt, System.nanoTime())
+        }
+        state.downloadReadJob = ready
+        return DownloadBatch(batch, scheduledAt - selectionStart, scheduledAt, ready)
+    }
+
+    private suspend fun releaseBatch(state: PlayerState, credits: CreditWindow, batch: DownloadBatch) {
+        try {
+            if (!batch.ready.isCompleted) batch.ready.cancelAndJoin()
+        } finally {
+            if (state.downloadReadJob === batch.ready) state.downloadReadJob = null
+            credits.release(batch.reservedCredits)
+            for (item in batch.items) if (item is Outbound.Chunk) state.outbound.releasePrefetch(item)
+        }
+    }
+
+    private suspend fun runDownloadWorker(playerId: UUID, state: PlayerState): Unit = supervisorScope {
+        while (true) {
+            state.outbound.awaitSignal()
+            state.telemetry.download.resumeFromCredit(System.nanoTime())
+            if (!state.downloadHandshakeReceived || !state.enableWorldMapSync) continue
+            val dimension = state.syncedDimension ?: continue
+            val credits = state.downloadCredits
+            val syncId = state.syncId
+            val generation = state.downloadGeneration
+            fun isCurrent() = state.downloadGeneration == generation &&
+                    state.syncedDimension == dimension && state.syncId == syncId &&
+                    state.downloadCredits === credits
+
+            var next: DownloadBatch? = null
+            try {
+                while (isCurrent()) {
+                    val current = next ?: prefetchDownloadBatch(playerId, state, dimension, credits)
+                    if (current == null) {
+                        if (state.outbound.size() > 0 && credits.available < 1) {
+                            state.telemetry.download.waitForCredit(System.nanoTime())
+                        }
+                        break
+                    }
+                    next = null
+                    try {
+                        val alreadyReady = current.ready.isCompleted
+                        val waitStarted = System.nanoTime()
+                        val read = try {
+                            current.ready.await()
+                        } catch (e: CancellationException) {
+                            if (!isCurrent()) break
+                            throw e
+                        }
+                        state.telemetry.download.recordBatch(
+                            current.items.size, current.selectedNanos, read.finishedAt - current.scheduledAt,
+                            read.finishedAt - read.startedAt, System.nanoTime() - waitStarted, alreadyReady,
+                        )
+                        if (!isCurrent()) break
+
+                        // Reserve only spare client credits for one lookahead. Sends still use
+                        // the existing tick admission and run in the same order as the reads.
+                        next = prefetchDownloadBatch(playerId, state, dimension, credits)
+                        sendDownloadBatch(playerId, state, credits, current, read.packets, ::isCurrent)
+                    } finally {
+                        releaseBatch(state, credits, current)
+                    }
+                }
+            } finally {
+                next?.let { releaseBatch(state, credits, it) }
+            }
+        }
+    }
+
+    private suspend fun sendDownloadBatch(
+        playerId: UUID,
+        state: PlayerState,
+        credits: CreditWindow,
+        batch: DownloadBatch,
+        prepared: List<PreparedDownload>,
+        isCurrent: () -> Boolean,
+    ) {
+        for (entry in prepared) {
+            if (!isCurrent()) break
+            if (entry is PreparedDownload.Missing) {
+                val region = entry.item.layer to entry.item.pos.toRegion()
+                if (!entry.item.blocksCompletion)
+                    LOGGER.warn("XMMP unreadable live map update for player {} in region {}", playerId, region)
+                else if (state.failedDownloadRegions.add(region))
+                    LOGGER.warn("XMMP unreadable chunk for player {} in region {}; withholding completion", playerId, region)
+                credits.release(1)
+                batch.reservedCredits--
+                continue
+            }
+            if (entry is PreparedDownload.Done &&
+                (entry.packet.layer to entry.packet.regionPos) in state.failedDownloadRegions) {
+                credits.release(1)
+                batch.reservedCredits--
+                continue
+            }
+            val payloadBytes = (entry as? PreparedDownload.Chunk)?.packet?.payload?.size ?: 0
+
+            var sent = false
+            while (isCurrent() && !sent) {
+                if (!downloadBudget.awaitSend(state, payloadBytes + 128, entry is PreparedDownload.Chunk, isCurrent))
+                    break
+                val startedAt = System.nanoTime()
+                try {
+                    sent = when (entry) {
+                        is PreparedDownload.Chunk -> host.sendToPlayer(playerId, entry.packet)
+                        is PreparedDownload.Done -> host.sendToPlayer(playerId, entry.packet)
+                        is PreparedDownload.Missing -> error("Missing entries do not send packets")
+                    }
+                } finally {
+                    state.telemetry.download.recordHandoff(downloadBudget.finishSend(startedAt), sent)
+                }
+                if (!sent) yield()
+            }
+            if (!sent) break
+
+            if (entry is PreparedDownload.Done) credits.release(1)
+            else {
+                state.downloadAllowance.recordSent(payloadBytes + 128, System.nanoTime(), state.downloadSentInFlight)
+                state.downloadSentInFlight++
+                state.downloadChunksSent++
+                state.downloadPayloadBytesSent += payloadBytes
+            }
+            // Successfully sent chunk credits belong to the client until its acknowledgement.
+            batch.reservedCredits--
         }
     }
 
@@ -304,42 +533,42 @@ class ServerSession(
         if (!serverConfig.shared.syncCaves && layer == SyncLayer.FULL_CAVE) return
 
         val playerState = getPlayerState(playerId)
+        if (!playerState.downloadHandshakeReceived || !playerState.enableWorldMapSync) return
+        val dimension = host.getDimension(playerId) ?: return
+        if (playerState.syncedDimension != dimension) return
         if (!playerState.regionRequestLimiter.tryConsume(1.0)) {
             LOGGER.warn(
                 "Player {} sent region sync for ({}, {}) but is rate limited, ignoring",
-                playerId,
-                regionPos.x,
-                regionPos.z
+                playerId, regionPos.x, regionPos.z
             )
             return
         }
 
-        val dimension = host.getDimension(playerId) ?: return
         val syncId = playerState.syncId
-        val store = getRegionStore(dimension, layer)
+        val generation = playerState.downloadGeneration
+        fun isCurrentRequest() = playerState.downloadGeneration == generation &&
+                playerState.syncedDimension == dimension
+        val scan = playerState.outbound.beginScan(layer, regionPos)
         playerState.scope.launch {
-            val file = store.regionReadonly(regionPos) ?: return@launch
-            val snapshot = file.regionRevision() ?: return@launch
+            var delta: BitSet? = null
+            var completion: Outbound.Done? = null
+            try {
+                val prepared = withContext(mapIo) {
+                    val snapshot = getRegionStore(dimension, layer).regionReadonly(regionPos)
+                        ?.deltaSince(cursor)
+                        ?: return@withContext null
+                    snapshot.chunks to Outbound.Done(layer, regionPos, snapshot.completionRevision, syncId)
+                } ?: return@launch
+                if (!isCurrentRequest()) return@launch
 
-            for (chunkX in 0 until 32) {
-                for (chunkZ in 0 until 32) {
-                    val revision = file.chunkRevision(chunkX, chunkZ) ?: continue
-                    if (revision <= cursor) continue
-                    if (playerState.syncId != syncId) return@launch
-
-                    playerState.outbound.enqueueChunk(
-                        layer,
-                        ChunkKey.fromLocal(regionPos, chunkX, chunkZ)
-                    )
-                }
+                delta = prepared.first
+                completion = prepared.second
+            } catch (e: IOException) {
+                if (isCurrentRequest()) playerState.failedDownloadRegions.add(layer to regionPos)
+                LOGGER.warn("XMMP failed reading region {} for player {}; withholding completion", regionPos, playerId, e)
+            } finally {
+                playerState.outbound.finishScan(scan, delta, completion)
             }
-
-            if (playerState.syncId == syncId) playerState.outbound.enqueueDone(
-                layer,
-                regionPos,
-                snapshot,
-                syncId
-            )
         }
     }
 
@@ -347,7 +576,11 @@ class ServerSession(
         if (completed <= 0) return
 
         val state = playerStates[playerId] ?: return
-        state.downloadCredits.release(completed)
+        val acknowledged = minOf(completed, state.downloadSentInFlight)
+        state.downloadAllowance.recordAck(acknowledged, System.nanoTime())
+        state.downloadChunksAcked += acknowledged
+        state.downloadSentInFlight -= acknowledged
+        state.downloadCredits.release(acknowledged)
         state.outbound.signal()
     }
 

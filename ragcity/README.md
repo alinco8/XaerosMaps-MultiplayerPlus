@@ -1,0 +1,21 @@
+# RagCity XMMP server fixes
+
+This port uses the [XMMP 1.3.0 Fabric release for Minecraft 26.3](https://modrinth.com/mod/xaeros-maps-multiplayer-plus/version/EYkaKWDN).
+
+The server batches map reads and writes, prioritizes regions close to players, and adapts download budgets to client acknowledgments and server tick load. It shares a bounded cache of region payloads across clients. Region indexing reuses its directory listing, and opening an existing region no longer performs a separate existence or directory creation check.
+
+The optional Unified Xaero Worldmap import fills missing surface tiles in existing XMMP regions. Write a line containing either `X Z` or `all` to `xmmp/import-unified-surface.txt` inside the world folder. The coordinates are region coordinates. Finish the Unified render before restarting. The import reads `unified_xaero_worldmap/generated/v2/minecraft+overworld/surface` in the same world and leaves any already stored XMMP tiles intact.
+
+## Build for Fabric 26.3
+
+Use Java 25 to launch Gradle, with Java 17 available for the core toolchain, and Python 3 to package the candidate. Start from the repository root. Supply the official XMMP Fabric JAR, a prepared Minecraft 26.3 server directory containing the unpacked `versions` and `libraries`, and the Unified Xaero Worldmap 2.1.2 Fabric JAR as compile inputs.
+
+```powershell
+./gradlew.bat -p core jar
+./gradlew.bat -p ragcity/adapter jar "-PupstreamJar=$xmmpJar" "-PminecraftServerDir=$minecraftServerDir" "-PunifiedJar=$unifiedJar"
+python ragcity/build_candidate.py --original $xmmpJar --output dist/xmmp-1.3.0+26.2-fabric-ragcity-serverfix.7.jar
+```
+
+The packager verifies the official JAR's SHA-512. It permits changes only to the server implementation and Fabric metadata, checks the ZIP contents, and writes the candidate's SHA-256. The Minecraft-facing adapter resolves Unified only when the import runs.
+
+Use the candidate in place of the official XMMP JAR on the dedicated server. Clients use the official XMMP release. Back up the world's `xmmp` directory before testing the import.
