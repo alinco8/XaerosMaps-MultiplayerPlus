@@ -29,7 +29,7 @@ class PlayerState(
     val uploadLimiter =
         TokenBucket(serverConfig.shared.uploadBurst, serverConfig.shared.uploadRateLimit)
     val downloadLimiter = TokenBucket(serverConfig.downloadBurst, serverConfig.downloadRateLimit)
-    internal val downloadAllowance = ServerDownloadBudget.PlayerAllowance()
+    internal val downloadAllowance = ServerDownloadBudget.PlayerAllowance(serverConfig.performance)
     internal val telemetry = SyncTelemetry()
     internal var downloadChunksSent = 0L
     internal var downloadChunksAcked = 0L

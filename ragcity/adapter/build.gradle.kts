@@ -22,4 +22,5 @@ kotlin {
 
 tasks.compileKotlin {
     source("../../src/main/kotlin/dev/alinco8/xmmp/io/TilePayloadCodec.kt")
+    source("../../src/main/kotlin/dev/alinco8/xmmp/server/XMMPServer.kt")
 }

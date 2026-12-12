@@ -9,11 +9,15 @@ import java.nio.file.Path
 import java.util.BitSet
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-internal class UnifiedSurfaceImport(private val xmmpDir: Path, private val host: ServerHost) {
+internal class UnifiedSurfaceImport(
+    private val xmmpDir: Path,
+    private val host: ServerHost,
+    private val io: CoroutineDispatcher,
+) {
     private val requestFile = xmmpDir.resolve("import-unified-surface.txt")
     private val sourceDir = xmmpDir.resolveSibling("unified_xaero_worldmap")
         .resolve("generated/v2/minecraft+overworld/surface")
@@ -22,11 +26,11 @@ internal class UnifiedSurfaceImport(private val xmmpDir: Path, private val host:
         getStore: () -> ServerRegionStore,
         publish: (RegionKey, BitSet) -> Unit,
     ) {
-        val request = withContext(Dispatchers.IO) {
+        val request = withContext(io) {
             if (Files.isRegularFile(requestFile)) Files.newBufferedReader(requestFile).use { it.readLine()?.trim() }
             else null
         } ?: return
-        val sources = withContext(Dispatchers.IO) { sourcesFor(request) }
+        val sources = withContext(io) { sourcesFor(request) }
         require(sources.isNotEmpty()) { "No rendered Unified surface regions found for request '$request'" }
 
         LOGGER.info("XMMP Unified import started: {} rendered regions, fill only", sources.size)
@@ -37,7 +41,7 @@ internal class UnifiedSurfaceImport(private val xmmpDir: Path, private val host:
         for ((key, path) in sources) {
             while (host.getAverageTickWorkNanos() >= 40_000_000L) delay(2.seconds)
             val (inserted, rejectedHere) = try {
-                withContext(Dispatchers.IO) {
+                withContext(io) {
                     val region = store.region(key)
                     val missing = region.missingChunks()
                     if (missing.isEmpty) return@withContext BitSet() to 0
@@ -64,7 +68,7 @@ internal class UnifiedSurfaceImport(private val xmmpDir: Path, private val host:
         }
         LOGGER.info("XMMP Unified import finished: added={}, rejected={}, failed_regions={}", added, rejected, failed)
         if (failed == 0) {
-            withContext(Dispatchers.IO) {
+            withContext(io) {
                 // Keep the submitted request as a record. Incomplete runs can be retried on restart.
                 if (Files.isRegularFile(requestFile) &&
                     Files.newBufferedReader(requestFile).use { it.readLine()?.trim() } == request) {

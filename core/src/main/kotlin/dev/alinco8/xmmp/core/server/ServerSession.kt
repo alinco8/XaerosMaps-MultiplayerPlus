@@ -38,6 +38,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -54,15 +55,18 @@ class ServerSession(
 ) : AutoCloseable {
     val handlers = ServerPacketHandlers(this)
 
-    private val pool = FileChannelPool(64)
-    private val payloadCache = RegionPayloadCache()
+    private val performance = serverConfig.performance
+    private val mapIo = Dispatchers.IO.limitedParallelism(4)
+    private val uploadValidation = Dispatchers.Default.limitedParallelism(2)
+    private val pool = FileChannelPool(64, mapIo)
+    private val payloadCache = RegionPayloadCache(performance.regionCacheMiB * 1024 * 1024, performance.regionCacheEntries)
 
     private val dispatcher = TickDispatcher()
     private val rootJob = SupervisorJob()
     private val scope = CoroutineScope(dispatcher + rootJob)
-    private val downloadBudget = ServerDownloadBudget()
-    private val mapIo = Dispatchers.IO.limitedParallelism(4)
+    private val downloadBudget = ServerDownloadBudget(performance)
     private var lastSyncReport = System.nanoTime()
+    private val syncReportInterval = performance.syncReportIntervalSeconds.seconds.inWholeNanoseconds
     private val nearbyRegionsByDimension = HashMap<ResourceId, Map<RegionKey, Double>>()
 
     private val playerStates = ConcurrentHashMap<UUID, PlayerState>()
@@ -71,24 +75,30 @@ class ServerSession(
 
     init {
         Files.createDirectories(worldDataDir)
-        LOGGER.info("XMMP RagCity server fix 7: opt-in Unified surface import; max player 512 KiB/s, max global 1024 KiB/s")
+        LOGGER.info(
+            "XMMP map download limits: player={} KiB/s, server={} KiB/s; Unified surface import allowed={}",
+            performance.playerDownloadKiBPerSecond, performance.serverDownloadKiBPerSecond,
+            performance.enableUnifiedSurfaceImport,
+        )
 
-        scope.launch {
-            val overworld = ResourceId("minecraft", "overworld")
-            try {
-                UnifiedSurfaceImport(worldDataDir, host).run(
-                    { getRegionStore(overworld, SyncLayer.SURFACE) },
-                    { region, chunks ->
-                        for (state in playerStates.values) {
-                            if (state.enableWorldMapSync && state.syncedDimension == overworld)
-                                state.outbound.enqueueGeneratedRegion(SyncLayer.SURFACE, region, chunks)
-                        }
-                    },
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                LOGGER.warn("XMMP Unified import could not start or finish", e)
+        if (performance.enableUnifiedSurfaceImport) {
+            scope.launch {
+                val overworld = ResourceId("minecraft", "overworld")
+                try {
+                    UnifiedSurfaceImport(worldDataDir, host, mapIo).run(
+                        { getRegionStore(overworld, SyncLayer.SURFACE) },
+                        { region, chunks ->
+                            for (state in playerStates.values) {
+                                if (state.enableWorldMapSync && state.syncedDimension == overworld)
+                                    state.outbound.enqueueGeneratedRegion(SyncLayer.SURFACE, region, chunks)
+                            }
+                        },
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    LOGGER.warn("XMMP Unified import could not start or finish", e)
+                }
             }
         }
 
@@ -96,10 +106,12 @@ class ServerSession(
             while (isActive) {
                 delay(serverConfig.regionFlushInterval.milliseconds)
 
-                runCatching {
-                    regionStores.values.forEach { it.flush() }
-                }.onFailure {
-                    LOGGER.error("Failed to flush region stores", it)
+                try {
+                    withContext(mapIo) { regionStores.values.forEach { it.flush() } }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    LOGGER.error("Failed to flush region stores", e)
                 }
             }
         }
@@ -128,9 +140,10 @@ class ServerSession(
             }
         }
         nearbyRegionsByDimension.clear()
+        downloadBudget.drain()
         dispatcher.pump()
         val now = System.nanoTime()
-        if (now - lastSyncReport >= 30.seconds.inWholeNanoseconds) {
+        if (syncReportInterval > 0 && now - lastSyncReport >= syncReportInterval) {
             val intervalMillis = (now - lastSyncReport) / 1_000_000
             lastSyncReport = now
             playerStates.forEach { (id, state) ->
@@ -302,11 +315,17 @@ class ServerSession(
             val validateStart = System.nanoTime()
             val syncCaves = serverConfig.shared.syncCaves
             val targets = if (syncCaves) batch else batch.filter { it.layer != SyncLayer.FULL_CAVE }
-            val validated = if (serverConfig.enableChunkValidation)
-                targets.filter { host.validateChunkBytes(it.payload) } else targets
+            val validated = if (serverConfig.enableChunkValidation && targets.isNotEmpty()) {
+                withContext(uploadValidation) {
+                    targets.filter {
+                        ensureActive()
+                        host.validateChunkBytes(it.payload)
+                    }
+                }
+            } else targets
 
             val stageStart = System.nanoTime()
-            val changed = if (validated.isEmpty()) emptyList() else withContext(Dispatchers.IO) {
+            val changed = if (validated.isEmpty()) emptyList() else withContext(mapIo) {
                 validated.filter { upload ->
                     try {
                         getRegionStore(upload.dimension, upload.layer).writeChunk(upload.chunkPos, upload.payload) != null
@@ -367,8 +386,8 @@ class ServerSession(
 
         val selectionStart = System.nanoTime()
         state.outbound.beginBatch(regionPriority(playerId, dimension))
-        val batch = ArrayList<Outbound.Item>(ServerDownloadBudget.PREFETCH_CHUNKS)
-        while (batch.size < ServerDownloadBudget.PREFETCH_CHUNKS && credits.tryAcquire()) {
+        val batch = ArrayList<Outbound.Item>(performance.downloadPrefetchChunks)
+        while (batch.size < performance.downloadPrefetchChunks && credits.tryAcquire()) {
             val item = state.outbound.poll()
             if (item == null) {
                 credits.release(1)
@@ -379,7 +398,7 @@ class ServerSession(
         if (batch.isEmpty()) return null
 
         val scheduledAt = System.nanoTime()
-        val ready = async(Dispatchers.IO) {
+        val ready = async(mapIo) {
             val startedAt = System.nanoTime()
             val packets = batch.map { item ->
                 when (item) {
@@ -501,31 +520,34 @@ class ServerSession(
 
             var sent = false
             while (isCurrent() && !sent) {
-                if (!downloadBudget.awaitSend(state, payloadBytes + 128, entry is PreparedDownload.Chunk, isCurrent))
-                    break
-                val startedAt = System.nanoTime()
-                try {
-                    sent = when (entry) {
-                        is PreparedDownload.Chunk -> host.sendToPlayer(playerId, entry.packet)
-                        is PreparedDownload.Done -> host.sendToPlayer(playerId, entry.packet)
-                        is PreparedDownload.Missing -> error("Missing entries do not send packets")
+                sent = downloadBudget.awaitSend(state, payloadBytes + 128, entry is PreparedDownload.Chunk, isCurrent) {
+                    val startedAt = System.nanoTime()
+                    var handedOff = false
+                    try {
+                        handedOff = when (entry) {
+                            is PreparedDownload.Chunk -> host.sendToPlayer(playerId, entry.packet)
+                            is PreparedDownload.Done -> host.sendToPlayer(playerId, entry.packet)
+                            is PreparedDownload.Missing -> error("Missing entries do not send packets")
+                        }
+                    } finally {
+                        state.telemetry.download.recordHandoff(downloadBudget.finishSend(startedAt), handedOff)
                     }
-                } finally {
-                    state.telemetry.download.recordHandoff(downloadBudget.finishSend(startedAt), sent)
+                    if (handedOff) {
+                        if (entry is PreparedDownload.Done) credits.release(1)
+                        else {
+                            state.downloadAllowance.recordSent(payloadBytes + 128, System.nanoTime(), state.downloadSentInFlight)
+                            state.downloadSentInFlight++
+                            state.downloadChunksSent++
+                            state.downloadPayloadBytesSent += payloadBytes
+                        }
+                        // Transfer successful chunk credits before resuming the producer.
+                        batch.reservedCredits--
+                    }
+                    handedOff
                 }
-                if (!sent) yield()
+                if (!sent && isCurrent()) yield()
             }
             if (!sent) break
-
-            if (entry is PreparedDownload.Done) credits.release(1)
-            else {
-                state.downloadAllowance.recordSent(payloadBytes + 128, System.nanoTime(), state.downloadSentInFlight)
-                state.downloadSentInFlight++
-                state.downloadChunksSent++
-                state.downloadPayloadBytesSent += payloadBytes
-            }
-            // Successfully sent chunk credits belong to the client until its acknowledgement.
-            batch.reservedCredits--
         }
     }
 

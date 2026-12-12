@@ -2,7 +2,7 @@ package dev.alinco8.xmmp.core.server.io
 
 import java.nio.file.Path
 
-internal class RegionPayloadCache {
+internal class RegionPayloadCache(private val maxBytes: Int, private val maxEntries: Int) {
     private data class Key(val file: Path, val index: Int)
     private data class Entry(val revision: Long, val payload: ByteArray)
 
@@ -15,18 +15,14 @@ internal class RegionPayloadCache {
 
     @Synchronized
     fun put(file: Path, index: Int, revision: Long, payload: ByteArray) {
-        if (payload.size > MAX_BYTES) return
+        if (maxEntries == 0 || maxBytes == 0 || payload.size > maxBytes) return
         val replaced = entries.put(Key(file, index), Entry(revision, payload))
         bytes += payload.size - (replaced?.payload?.size ?: 0)
         val oldest = entries.values.iterator()
-        while (bytes > MAX_BYTES || entries.size > MAX_ENTRIES) {
+        while (bytes > maxBytes || entries.size > maxEntries) {
             bytes -= oldest.next().payload.size
             oldest.remove()
         }
     }
 
-    private companion object {
-        const val MAX_BYTES = 8 * 1024 * 1024
-        const val MAX_ENTRIES = 2048
-    }
 }

@@ -34,10 +34,8 @@ class RegionFile internal constructor(
 
     private val pending = ConcurrentHashMap<Int, Pending>()
     private val hashes = AtomicLongArray(MC_REGION_SIZE * MC_REGION_SIZE)
-    private var revisionSnapshot: RevisionSnapshot? = null
 
     internal data class Delta(val chunks: BitSet, val completionRevision: Long)
-    private data class RevisionSnapshot(val revision: Long, val chunks: LongArray)
 
     private data class Pending(val payload: ByteArray, val revision: Long, val hash: Long) {
         override fun equals(other: Any?) =
@@ -165,24 +163,20 @@ class RegionFile internal constructor(
         }
     }
 
-    private suspend fun snapshot(): RevisionSnapshot? = ioMutex.withLock {
+    internal suspend fun deltaSince(cursor: Long): Delta? = ioMutex.withLock {
         ensureHeader()
         val revision = maxRevision.get()
         if (revision == 0L) return@withLock null
-        revisionSnapshot?.takeIf { it.revision == revision }?.let { return@withLock it }
-        val chunks = LongArray(revisions.length()) { index -> pending[index]?.revision ?: revisions.get(index) }
-        RevisionSnapshot(revision, chunks).also { revisionSnapshot = it }
-    }
+        if (cursor == revision) return@withLock Delta(BitSet(), revision)
 
-    internal suspend fun deltaSince(cursor: Long): Delta? {
-        val snapshot = snapshot() ?: return null
         // Fix 2 edge cursors exceed the raw revision and must not skip missing tiles.
-        val previous = cursor.takeIf { it in 0..snapshot.revision } ?: 0L
-        val chunks = BitSet(snapshot.chunks.size)
-        for (index in snapshot.chunks.indices) {
-            if (snapshot.chunks[index] > previous) chunks.set(index)
+        val previous = cursor.takeIf { it in 0..revision } ?: 0L
+        val chunks = BitSet(revisions.length())
+        for (index in 0 until revisions.length()) {
+            if (revisions.get(index) > previous) chunks.set(index)
         }
-        return Delta(chunks, snapshot.revision)
+        pending.forEach { index, chunk -> chunks.set(index, chunk.revision > previous) }
+        Delta(chunks, revision)
     }
 
     suspend fun chunkRevision(localChunkX: Int, localChunkZ: Int): Long? {

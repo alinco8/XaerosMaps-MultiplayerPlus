@@ -11,6 +11,8 @@ interface ServerHost {
     data class GeneratedSurface(val payloads: Map<Int, ByteArray>, val rejected: Int)
 
     fun <T : XMMPPacket<T>> sendToPlayer(playerId: UUID, packet: T): Boolean
+
+    /** Validates only the payload, without accessing server-thread state. */
     suspend fun validateChunkBytes(chunkBytes: ByteArray): Boolean
 
     fun listPlayers(): List<UUID>
