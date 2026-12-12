@@ -16,6 +16,7 @@ ORIGINAL_SHA512 = (
 CORE_ENTRY = "META-INF/jars/core-0.1.0.jar"
 ADAPTER_ENTRY = "dev/alinco8/xmmp/server/ServerHostImpl.class"
 IMPORT_ADAPTER = "dev/alinco8/xmmp/server/UnifiedSurfaceReader"
+TILE_CODEC = "dev/alinco8/xmmp/io/TilePayloadCodec"
 CANDIDATE_VERSION = "1.3.0+26.2-fabric.ragcity-serverfix.7"
 OUTPUT_NAME = "xmmp-1.3.0+26.2-fabric-ragcity-serverfix.7.jar"
 
@@ -27,7 +28,14 @@ def build(original: Path, output: Path) -> None:
 
     compiled = ROOT.parent / "core/build/libs/core-0.1.0.jar"
     with zipfile.ZipFile(ROOT / "adapter/build/libs/adapter.jar") as adapter:
-        adapter_bytes = adapter.read(ADAPTER_ENTRY)
+        replacements = {ADAPTER_ENTRY: adapter.read(ADAPTER_ENTRY)}
+        codec_classes = {
+            entry: adapter.read(entry) for entry in adapter.namelist()
+            if entry.endswith(".class") and (entry == f"{TILE_CODEC}.class" or entry.startswith(TILE_CODEC + "$"))
+        }
+        if f"{TILE_CODEC}.class" not in codec_classes:
+            raise ValueError("Missing compiled tile payload codec")
+        replacements.update(codec_classes)
         import_classes = {
             entry: adapter.read(entry) for entry in adapter.namelist()
             if entry.endswith(".class") and (entry == f"{IMPORT_ADAPTER}.class" or entry.startswith(IMPORT_ADAPTER + "$"))
@@ -36,6 +44,12 @@ def build(original: Path, output: Path) -> None:
             raise ValueError("Missing compiled Unified import adapter")
 
     with zipfile.ZipFile(io.BytesIO(original_bytes)) as outer:
+        original_codec_classes = {
+            entry for entry in outer.namelist()
+            if entry.endswith(".class") and (entry == f"{TILE_CODEC}.class" or entry.startswith(TILE_CODEC + "$"))
+        }
+        if codec_classes.keys() != original_codec_classes:
+            raise ValueError("Tile payload codec classes differ from the official artifact")
         if import_classes.keys() & set(outer.namelist()):
             raise ValueError("Import classes collide with upstream entries")
         with zipfile.ZipFile(io.BytesIO(outer.read(CORE_ENTRY))) as old_core:
@@ -88,8 +102,8 @@ def build(original: Path, output: Path) -> None:
                 data = outer.read(entry.filename)
                 if entry.filename == CORE_ENTRY:
                     data = nested_bytes.getvalue()
-                elif entry.filename == ADAPTER_ENTRY:
-                    data = adapter_bytes
+                elif entry.filename in replacements:
+                    data = replacements[entry.filename]
                 elif entry.filename == "fabric.mod.json":
                     data = json.dumps(metadata, indent=2).encode()
                 candidate.writestr(copy.copy(entry), data)
@@ -102,7 +116,7 @@ def build(original: Path, output: Path) -> None:
             if candidate.namelist() != outer.namelist() + sorted(import_classes):
                 raise ValueError("Outer artifact entry list changed")
             for name in outer.namelist():
-                if name not in (CORE_ENTRY, ADAPTER_ENTRY, "fabric.mod.json") and candidate.read(name) != outer.read(name):
+                if name not in replacements and name not in (CORE_ENTRY, "fabric.mod.json") and candidate.read(name) != outer.read(name):
                     raise ValueError(f"Unexpected outer artifact change: {name}")
             with zipfile.ZipFile(io.BytesIO(candidate.read(CORE_ENTRY))) as nested:
                 if nested.testzip() is not None:
@@ -113,7 +127,7 @@ def build(original: Path, output: Path) -> None:
     output.with_suffix(".jar.sha256").write_text(f"{checksum}  {output.name}\n", encoding="ascii")
     print(f"Prepared {output}")
     print(f"SHA256 {checksum}")
-    print(f"Only {len(changed)} server implementation classes changed; all protocol classes are byte-identical.")
+    print(f"Verified {len(changed)} core server class changes and the adapter and tile codec replacements.")
 
 
 if __name__ == "__main__":

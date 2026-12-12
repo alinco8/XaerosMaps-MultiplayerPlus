@@ -19,3 +19,7 @@ dependencies {
 kotlin {
     jvmToolchain(25)
 }
+
+tasks.compileKotlin {
+    source("../../src/main/kotlin/dev/alinco8/xmmp/io/TilePayloadCodec.kt")
+}

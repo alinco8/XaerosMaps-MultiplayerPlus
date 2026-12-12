@@ -16,6 +16,6 @@ Use Java 25 to launch Gradle, with Java 17 available for the core toolchain, and
 python ragcity/build_candidate.py --original $xmmpJar --output dist/xmmp-1.3.0+26.2-fabric-ragcity-serverfix.7.jar
 ```
 
-The packager verifies the official JAR's SHA-512. It permits changes only to the server implementation and Fabric metadata, checks the ZIP contents, and writes the candidate's SHA-256. The Minecraft-facing adapter resolves Unified only when the import runs.
+The packager verifies the official JAR's SHA-512. It checks the ZIP contents and limits replacements to the server implementation, tile payload codec, and Fabric metadata. The decoder checks entry counts against the tile format and available bytes before allocating arrays. The packager writes the candidate's SHA-256. The Minecraft-facing adapter resolves Unified only when the import runs.
 
 Use the candidate in place of the official XMMP JAR on the dedicated server. Clients use the official XMMP release. Back up the world's `xmmp` directory before testing the import.
