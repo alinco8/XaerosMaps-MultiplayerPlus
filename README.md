@@ -70,7 +70,11 @@ Suggestions for other features are very welcome!
 ## ⚙️ Configuration
 
 Many of this mod's settings can be customized. You can change them in the in-game settings screen
-(powered by YACL) or by editing the config file directly
+(powered by YACL) or by editing the config file directly.
+
+The server documents its download budgets, prefetch limits, cache sizes and log interval in the
+`[performance]` section of `config/xmmp-server.toml`. Existing settings and comments are kept when
+that section is added.
 
 ## 🫶 Support
 
