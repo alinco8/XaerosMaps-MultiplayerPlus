@@ -29,7 +29,7 @@ xaero_lib = { version = "1.7.3", range = ["1.0"] }
 # renovate: datasource=maven depName=net.fabricmc:fabric-loader registryUrl=https://maven.fabricmc.net
 fabric_loader = { version = "0.20.1", range = ["0.19"] }
 # renovate: datasource=maven depName=net.fabricmc:fabric-language-kotlin registryUrl=https://maven.fabricmc.net versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+kotlin\..+$
-fabric_language_kotlin = { version = "1.14.2+kotlin.2.4.21", range = ["1"] }
+fabric_language_kotlin = { version = "1.14.4+kotlin.2.5.0", range = ["1"] }
 
 ["1.20.1".publish]
 minecraft = ["1.20", "1.20.1", "1.20.2", "1.20.3", "1.20.4"]
@@ -91,7 +91,7 @@ unified_worldmap.file = "9934399"
 
 [fabric."1.20.1".deps]
 # renovate: datasource=maven depName=net.fabricmc.fabric-api:fabric-api registryUrl=https://maven.fabricmc.net versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+(?<compatibility>.+)$
-fabric_api = { version = "0.92.12+1.20.1", range = "*" }
+fabric_api = { version = "0.92.13+1.20.1", range = "*" }
 # renovate: datasource=maven depName=com.terraformersmc:modmenu registryUrl=https://maven.terraformersmc.com/releases
 modmenu.version = "7.2.2"
 # renovate: datasource=maven depName=dev.isxander:yet-another-config-lib registryUrl=https://maven.isxander.dev/releases versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+(?<compatibility>.+)$
@@ -101,7 +101,7 @@ yacl = { version = "3.6.6+1.20.1-fabric", range = ["3"] }
 # renovate: datasource=maven depName=net.minecraftforge:forge registryUrl=https://maven.minecraftforge.net extractVersion=^1\.20\.1-(?<version>.+)$
 forge = { version = "47.4.29", range = ["46"] }
 # renovate: datasource=maven depName=thedarkcolour:kotlinforforge registryUrl=https://thedarkcolour.github.io/KotlinForForge
-kff = { version = "4.12.0", range = ["4"] }
+kff = { version = "4.13.0", range = ["4"] }
 # renovate: datasource=maven depName=dev.isxander:yet-another-config-lib registryUrl=https://maven.isxander.dev/releases versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+(?<compatibility>.+)$
 yacl = { version = "3.6.6+1.20.1-forge", range = ["3"] }
 
@@ -117,7 +117,7 @@ yacl = { version = "3.6.6+1.20.6-fabric", range = ["3"] }
 
 [fabric."1.21.1".deps]
 # renovate: datasource=maven depName=net.fabricmc.fabric-api:fabric-api registryUrl=https://maven.fabricmc.net versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+(?<compatibility>.+)$
-fabric_api = { version = "0.116.18+1.21.1", range = "*" }
+fabric_api = { version = "0.116.19+1.21.1", range = "*" }
 # renovate: datasource=maven depName=com.terraformersmc:modmenu registryUrl=https://maven.terraformersmc.com/releases
 modmenu.version = "11.0.5"
 # renovate: datasource=maven depName=dev.isxander:yet-another-config-lib registryUrl=https://maven.isxander.dev/releases versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+(?<compatibility>.+)$
@@ -127,7 +127,7 @@ yacl = { version = "3.8.2+1.21.1-fabric", range = ["3"] }
 # renovate: datasource=maven depName=org.parchmentmc.data:parchment-1.21.1 registryUrl=https://maven.parchmentmc.org
 parchment.version = "2024.11.17"
 # renovate: datasource=maven depName=net.neoforged:neoforge registryUrl=https://maven.neoforged.net/releases versioning=regex:^(?<compatibility>\d+\.\d+)\.(?<patch>\d+)(-(?<prerelease>.+))?$
-neoforge = { version = "21.1.266", range = ["21", "22"] }
+neoforge = { version = "21.1.268", range = ["21", "22"] }
 # renovate: datasource=maven depName=thedarkcolour:kotlinforforge-neoforge registryUrl=https://thedarkcolour.github.io/KotlinForForge
 kff = { version = "5.13.0", range = ["5"] }
 # renovate: datasource=maven depName=dev.isxander:yet-another-config-lib registryUrl=https://maven.isxander.dev/releases versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+(?<compatibility>.+)$
@@ -153,7 +153,7 @@ yacl = { version = "3.8.2+1.21.6-neoforge", range = ["3"] }
 
 [fabric."1.21.11".deps]
 # renovate: datasource=maven depName=net.fabricmc.fabric-api:fabric-api registryUrl=https://maven.fabricmc.net versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+(?<compatibility>.+)$
-fabric_api = { version = "0.141.6+1.21.11", range = "*" }
+fabric_api = { version = "0.141.7+1.21.11", range = "*" }
 # renovate: datasource=maven depName=com.terraformersmc:modmenu registryUrl=https://maven.terraformersmc.com/releases
 modmenu.version = "15.0.2"
 # renovate: datasource=maven depName=dev.isxander:yet-another-config-lib registryUrl=https://maven.isxander.dev/releases versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+(?<compatibility>.+)$
@@ -163,14 +163,14 @@ yacl = { version = "3.8.2+1.21.11-fabric", range = ["3"] }
 # renovate: datasource=maven depName=net.neoforged:neoforge registryUrl=https://maven.neoforged.net/releases versioning=regex:^(?<compatibility>\d+\.\d+)\.(?<patch>\d+)(-(?<prerelease>.+))?$
 neoforge = { version = "21.11.48", range = ["21", "22"] }
 # renovate: datasource=maven depName=thedarkcolour:kotlinforforge-neoforge registryUrl=https://thedarkcolour.github.io/KotlinForForge
-kff = { version = "6.5.0", range = ["5"] }
+kff = { version = "6.6.0", range = ["5"] }
 # renovate: datasource=maven depName=dev.isxander:yet-another-config-lib registryUrl=https://maven.isxander.dev/releases versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+(?<compatibility>.+)$
 yacl = { version = "3.8.2+1.21.11-neoforge", range = ["3"] }
 
 
 [fabric."26.1.2".deps]
 # renovate: datasource=maven depName=net.fabricmc.fabric-api:fabric-api registryUrl=https://maven.fabricmc.net versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+(?<compatibility>.+)$
-fabric_api = { version = "0.155.3+26.1.2", range = "*" }
+fabric_api = { version = "0.155.4+26.1.2", range = "*" }
 # renovate: datasource=maven depName=com.terraformersmc:modmenu registryUrl=https://maven.terraformersmc.com/releases
 modmenu.version = "18.0.2"
 # renovate: datasource=maven depName=dev.isxander:yet-another-config-lib registryUrl=https://maven.isxander.dev/releases versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+(?<compatibility>.+)$
@@ -178,24 +178,24 @@ yacl = { version = "3.9.7+26.1-fabric", range = ["3"] }
 
 [neoforge."26.1.2".deps]
 # renovate: datasource=maven depName=net.neoforged:neoforge registryUrl=https://maven.neoforged.net/releases versioning=regex:^(?<compatibility>\d+\.\d+\.\d+)\.(?<patch>\d+)(-(?<prerelease>.+))?$
-neoforge = { version = "26.1.2.126", range = ["26", "26.2"] }
+neoforge = { version = "26.1.2.130", range = ["26", "26.2"] }
 # renovate: datasource=maven depName=thedarkcolour:kotlinforforge-neoforge registryUrl=https://thedarkcolour.github.io/KotlinForForge
-kff = { version = "6.5.0", range = ["6"] }
+kff = { version = "6.6.0", range = ["6"] }
 # renovate: datasource=maven depName=dev.isxander:yet-another-config-lib registryUrl=https://maven.isxander.dev/releases versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+(?<compatibility>.+)$
 yacl = { version = "3.9.7+26.1-neoforge", range = ["3"] }
 
 [fabric."26.2".deps]
 # renovate: datasource=maven depName=net.fabricmc.fabric-api:fabric-api registryUrl=https://maven.fabricmc.net versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+(?<compatibility>.+)$
-fabric_api = { version = "0.161.0+26.2", range = "*" }
+fabric_api = { version = "0.161.1+26.2", range = "*" }
 # renovate: datasource=maven depName=com.terraformersmc:modmenu registryUrl=https://maven.terraformersmc.com/releases
-modmenu.version = "20.0.4"
+modmenu.version = "20.0.5"
 # renovate: datasource=maven depName=dev.isxander:yet-another-config-lib registryUrl=https://maven.isxander.dev/releases versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+(?<compatibility>.+)$
 yacl = { version = "3.9.7+26.2-fabric", range = ["3"] }
 
 [neoforge."26.2".deps]
 # renovate: datasource=maven depName=net.neoforged:neoforge registryUrl=https://maven.neoforged.net/releases versioning=regex:^(?<compatibility>\d+\.\d+\.\d+)\.(?<patch>\d+)(-(?<prerelease>.+))?$
-neoforge = { version = "26.2.0.93", range = ["26.2", "27"] }
+neoforge = { version = "26.2.0.95", range = ["26.2", "27"] }
 # renovate: datasource=maven depName=thedarkcolour:kotlinforforge-neoforge registryUrl=https://thedarkcolour.github.io/KotlinForForge
-kff = { version = "6.5.0", range = ["6"] }
+kff = { version = "6.6.0", range = ["6"] }
 # renovate: datasource=maven depName=dev.isxander:yet-another-config-lib registryUrl=https://maven.isxander.dev/releases versioning=regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\+(?<compatibility>.+)$
 yacl = { version = "3.9.7+26.2-neoforge", range = ["3"] }
