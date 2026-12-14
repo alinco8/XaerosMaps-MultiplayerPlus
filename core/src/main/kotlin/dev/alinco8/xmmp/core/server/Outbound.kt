@@ -93,16 +93,6 @@ class Outbound {
     }
 
     @Synchronized
-    internal fun enqueueGeneratedRegion(layer: SyncLayer, region: RegionKey, chunks: BitSet) {
-        if (chunks.isEmpty) return
-        val group = group(layer, region)
-        val before = group.pending.cardinality()
-        group.pending.or(chunks)
-        queued += group.pending.cardinality() - before
-        wakeup.trySend(Unit)
-    }
-
-    @Synchronized
     internal fun beginBatch(priority: RegionPriority) {
         this.priority = priority
         selected = null

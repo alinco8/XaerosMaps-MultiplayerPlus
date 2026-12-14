@@ -76,31 +76,9 @@ class ServerSession(
     init {
         Files.createDirectories(worldDataDir)
         LOGGER.info(
-            "XMMP map download limits: player={} KiB/s, server={} KiB/s; Unified surface import allowed={}",
+            "XMMP map download limits: player={} KiB/s, server={} KiB/s",
             performance.playerDownloadKiBPerSecond, performance.serverDownloadKiBPerSecond,
-            performance.enableUnifiedSurfaceImport,
         )
-
-        if (performance.enableUnifiedSurfaceImport) {
-            scope.launch {
-                val overworld = ResourceId("minecraft", "overworld")
-                try {
-                    UnifiedSurfaceImport(worldDataDir, host, mapIo).run(
-                        { getRegionStore(overworld, SyncLayer.SURFACE) },
-                        { region, chunks ->
-                            for (state in playerStates.values) {
-                                if (state.enableWorldMapSync && state.syncedDimension == overworld)
-                                    state.outbound.enqueueGeneratedRegion(SyncLayer.SURFACE, region, chunks)
-                            }
-                        },
-                    )
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    LOGGER.warn("XMMP Unified import could not start or finish", e)
-                }
-            }
-        }
 
         scope.launch {
             while (isActive) {

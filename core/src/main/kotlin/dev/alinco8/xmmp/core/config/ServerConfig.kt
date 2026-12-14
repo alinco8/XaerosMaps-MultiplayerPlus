@@ -32,8 +32,6 @@ data class ServerConfig(
         val regionCacheEntries: Int = 2048,
         @TomlComments("Interval in seconds for map sync summaries in the server log (0 disables them).")
         val syncReportIntervalSeconds: Int = 30,
-        @TomlComments("Allow the Unified surface import when the world contains an explicit import request.")
-        val enableUnifiedSurfaceImport: Boolean = true,
     ) {
         init {
             require(playerDownloadKiBPerSecond in 1..65536) { "playerDownloadKiBPerSecond must be 1-65536" }

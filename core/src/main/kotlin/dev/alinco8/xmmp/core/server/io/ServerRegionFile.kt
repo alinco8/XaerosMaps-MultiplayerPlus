@@ -5,7 +5,6 @@ import dev.alinco8.xmmp.core.MC_REGION_SIZE
 import dev.alinco8.xmmp.core.io.FileChannelPool
 import dev.alinco8.xmmp.core.io.PayloadHash
 import dev.alinco8.xmmp.core.LOGGER
-import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Path
@@ -24,7 +23,6 @@ class RegionFile internal constructor(
 ) {
     private val ioMutex = Mutex()
     private var headerLoaded = false
-    private var headerReadable = true
 
     private val maxRevision = AtomicLong(0L)
     private val offset = IntArray(MC_REGION_SIZE * MC_REGION_SIZE)
@@ -65,28 +63,27 @@ class RegionFile internal constructor(
         if (headerLoaded) return
 
         pool.useInIO(path, false) { c ->
-            headerReadable = runCatching {
-                c == null || loadHeader(c)
-            }.getOrElse {
+            runCatching {
+                c?.let(::loadHeader)
+            }.onFailure {
                 LOGGER.error("Failed to load region file header from $path", it)
-                false
             }
         }
         headerLoaded = true
     }
 
-    private fun loadHeader(c: FileChannel): Boolean {
+    private fun loadHeader(c: FileChannel) {
         val size = c.size()
         val head = ByteBuffer.allocate(HEADER_SECTORS * SECTOR_SIZE)
 
-        if (size == 0L) return true
+        if (size == 0L) return
         if (size < head.capacity() || !c.readFully(head, 0L)) {
             LOGGER.warn(
                 "Region file {} is too small to contain a valid header, reinitializing",
                 path
             )
 
-            return false
+            return
         }
         head.flip()
 
@@ -95,14 +92,14 @@ class RegionFile internal constructor(
                 "Region file {} has invalid magic number, reinitializing",
                 path
             )
-            return false
+            return
         }
         if (head.getInt() != VERSION) {
             LOGGER.warn(
                 "Region file {} has invalid version number, reinitializing",
                 path
             )
-            return false
+            return
         }
 
         var headerMax = 0L
@@ -123,7 +120,6 @@ class RegionFile internal constructor(
         }
 
         this.maxRevision.updateAndGet { it.coerceAtLeast(headerMax) }
-        return true
     }
 
     private fun index(localChunkX: Int, localChunkZ: Int) =
@@ -138,30 +134,6 @@ class RegionFile internal constructor(
     }
 
     fun cachedRegionRevision() = maxRevision.get().takeIf { it != 0L }
-
-    private fun isMissing(index: Int) = revisions.get(index) == 0L && !pending.containsKey(index)
-
-    internal suspend fun missingChunks(): BitSet = ioMutex.withLock {
-        ensureHeader()
-        if (!headerReadable) throw IOException("Cannot import into unreadable XMMP region: $path")
-        BitSet(revisions.length()).apply {
-            for (index in 0 until revisions.length()) if (isMissing(index)) set(index)
-        }
-    }
-
-    internal suspend fun fillMissing(payloads: Map<Int, ByteArray>): BitSet = ioMutex.withLock {
-        ensureHeader()
-        if (!headerReadable) throw IOException("Cannot import into unreadable XMMP region: $path")
-        BitSet(revisions.length()).apply {
-            for ((index, payload) in payloads) {
-                require(index in 0 until revisions.length())
-                // Recheck after decoding: a player may have uploaded this chunk meanwhile.
-                if (!isMissing(index)) continue
-                storePending(index, payload, PayloadHash.of(payload))
-                set(index)
-            }
-        }
-    }
 
     internal suspend fun deltaSince(cursor: Long): Delta? = ioMutex.withLock {
         ensureHeader()
@@ -237,15 +209,11 @@ class RegionFile internal constructor(
             val storedHash = pending[idx]?.hash ?: hashes.get(idx)
             if (storedHash == hash) return@withLock null
 
-            storePending(idx, payload, hash)
+            val revision = max(System.currentTimeMillis(), maxRevision.get() + 1)
+            pending[idx] = Pending(payload, revision, hash)
+            maxRevision.set(revision)
+            revision
         }
-    }
-
-    private fun storePending(index: Int, payload: ByteArray, hash: Long): Long {
-        val revision = max(System.currentTimeMillis(), maxRevision.get() + 1)
-        pending[index] = Pending(payload, revision, hash)
-        maxRevision.set(revision)
-        return revision
     }
 
     suspend fun flush() {

@@ -7,11 +7,6 @@ import dev.alinco8.xmmp.id
 import dev.alinco8.xmmp.io.TilePayloadCodec
 import dev.alinco8.xmmp.server.network.ServerPacketSender
 import io.netty.buffer.Unpooled
-//? if >=26.2 {
-/*import java.io.IOException
-import java.nio.file.Path
-import java.util.BitSet
-*///? }
 import java.util.UUID
 import net.minecraft.network.chat.Component
 import net.minecraft.server.MinecraftServer
@@ -49,16 +44,6 @@ class ServerHostImpl(private val server: MinecraftServer) : ServerHost {
     override fun getTargetTickNanos() = server.tickRateManager().nanosecondsPerTick()
     //? } else {
     /*override fun getAverageTickWorkNanos() = (server.averageTickTime * 1_000_000L).toLong()
-    *///? }
-
-    //? if >=26.2 {
-    /*override fun readUnifiedSurface(path: Path, missing: BitSet): ServerHost.GeneratedSurface {
-        try {
-            return UnifiedSurfaceReader.read(path, missing)
-        } catch (e: LinkageError) {
-            throw IOException("A compatible Unified Xaero Worldmap installation is required", e)
-        }
-    }
     *///? }
 
     override fun disconnectPlayer(playerId: UUID, reason: String) {

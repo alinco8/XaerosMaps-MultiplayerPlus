@@ -12,6 +12,9 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 
 object ConfigIO {
+    @PublishedApi
+    internal val fileToml = Toml(inputConfig = TomlInputConfig(ignoreUnknownNames = true))
+
     fun loadServerConfig(file: File): ServerConfig {
         val config = loadOrInit(file) { ServerConfig() }
         try {
@@ -21,7 +24,7 @@ object ConfigIO {
                 val separator = if (original.endsWith('\n')) "\n" else "\n\n"
                 val updated = original + separator + "[performance]\n" + Toml.encodeToString(config.performance)
                 // Verify the exact text to be written, including its effect on existing values.
-                check(load<ServerConfig>(updated) == config)
+                check(fileToml.decodeFromString<ServerConfig>(updated) == config)
                 val target = file.toPath().toAbsolutePath()
                 val staging = Files.createTempFile(target.parent, file.name, ".tmp")
                 try {
@@ -45,7 +48,8 @@ object ConfigIO {
 
     inline fun <reified T> loadOrInit(file: File, default: () -> T) = try {
         if (file.exists()) {
-            load<T>(file.readText())
+            // Stale settings should never reset the remaining values to defaults.
+            fileToml.decodeFromString<T>(file.readText())
         } else {
             val config = default()
             save(file, config)
