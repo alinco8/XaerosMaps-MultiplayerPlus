@@ -11,7 +11,7 @@ fastutil = "8.5.9"
 netty = "4.1.82.Final"
 netty-standalone = "4.2.22.Final"
 slf4j = "2.0.1"
-ktoml = "0.7.1"
+ktoml = "0.8.0"
 night-config = "3.6.4"
 
 [libraries]
