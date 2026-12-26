@@ -1,5 +1,5 @@
 plugins {
-    id("net.neoforged.moddev") version "2.0.151" apply false
+    id("net.neoforged.moddev") version "2.0.152" apply false
     id("dev.kikugie.stonecutter")
     id("project.base")
 }
