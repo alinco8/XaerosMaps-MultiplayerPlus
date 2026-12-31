@@ -9,12 +9,11 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.name
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
-class ServerRegionStore(
+class ServerRegionStore internal constructor(
     private val pool: FileChannelPool,
     private val directory: Path,
+    private val payloadCache: RegionPayloadCache,
 ) {
     private val regions = ConcurrentHashMap<RegionKey, RegionFile>()
 
@@ -33,40 +32,40 @@ class ServerRegionStore(
         }
 
         return regions.computeIfAbsent(key) {
-            RegionFile(path, pool)
+            RegionFile(path, pool, payloadCache)
         }
     }
 
     fun region(key: ChunkKey) =
         region(key.toRegion())
 
-    private fun region(key: RegionKey) = regions.computeIfAbsent(key) {
-        RegionFile(directory.resolve("r.${key.x}.${key.z}.$FILE_EXT"), pool)
+    internal fun region(key: RegionKey) = regions.computeIfAbsent(key) {
+        RegionFile(directory.resolve("r.${key.x}.${key.z}.$FILE_EXT"), pool, payloadCache)
     }
 
     private val fileNamePattern = Regex("""r\.(-?\d+)\.(-?\d+)\.$FILE_EXT""")
 
-    suspend fun listRegionRevisions(): Map<RegionKey, Long> = withContext(Dispatchers.IO) {
+    // Called on the IO dispatcher.
+    internal suspend fun listRegionRevisions(): Map<RegionKey, Long> {
         val paths =
             if (Files.exists(directory)) Files.list(directory).use { it.toList() }
             else emptyList()
 
-        buildMap {
+        return buildMap {
             for (path in paths) {
                 val match = fileNamePattern.matchEntire(path.name) ?: continue
                 val key = RegionKey(
                     match.groupValues[1].toIntOrNull() ?: continue,
                     match.groupValues[2].toIntOrNull() ?: continue,
                 )
-
-                val revision = try {
-                    regionReadonly(key)?.regionRevision()
+                val offered = try {
+                    region(key).regionRevision()
                 } catch (e: IOException) {
                     LOGGER.warn("Failed to read region revision for $path, skipping", e)
                     continue
                 }
 
-                if (revision != null) put(key, revision)
+                if (offered != null) put(key, offered)
             }
 
             for ((key, region) in regions) {

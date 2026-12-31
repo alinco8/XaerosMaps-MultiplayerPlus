@@ -31,6 +31,8 @@ import net.minecraft.world.level.block.state.properties.Property
 
 object TilePayloadCodec {
     const val VERSION = 3
+    private const val BLOCKS_PER_TILE = MC_CHUNK_SIZE * MC_CHUNK_SIZE
+    private const val MAX_STATE_PALETTE_SIZE = BLOCKS_PER_TILE * (1 + BlockOverlay.MAX_OVERLAYS)
 
     private val biomeKeyCodec = XMMPStreamCodec.of(
         { buf ->
@@ -110,16 +112,17 @@ object TilePayloadCodec {
             buf.readInt()
         )
 
-        val stateCount = buf.readVarInt()
+        // A state starts with two string lengths and a property count.
+        val stateCount = buf.readEntryCount(minEntryBytes = 3, minCount = 1, maxCount = MAX_STATE_PALETTE_SIZE)
         val states = Array(stateCount) {
             blockStateCodec.decode(buf)
         }
-        val biomeCount = buf.readVarInt()
+        val biomeCount = buf.readEntryCount(minEntryBytes = 1, minCount = 1, maxCount = BLOCKS_PER_TILE)
         val biomes = Array(biomeCount) {
             biomeKeyCodec.decode(buf)
         }
 
-        val blockData = Array(MC_CHUNK_SIZE * MC_CHUNK_SIZE) {
+        val blockData = Array(BLOCKS_PER_TILE) {
             val state = states[buf.readVarInt()]
             val height = buf.readShort()
             val topHeight = buf.readShort()
@@ -127,10 +130,7 @@ object TilePayloadCodec {
             val lightLevel = buf.readByte()
             val glowing = buf.readBoolean()
 
-            val overlayCount = buf.readVarInt()
-            check(overlayCount <= BlockOverlay.MAX_OVERLAYS) {
-                "Too many overlays: $overlayCount, max is ${BlockOverlay.MAX_OVERLAYS}"
-            }
+            val overlayCount = buf.readEntryCount(minEntryBytes = 5, maxCount = BlockOverlay.MAX_OVERLAYS)
 
             val overlays = Array(overlayCount) {
                 val overlayState = states[buf.readVarInt()]
@@ -147,6 +147,13 @@ object TilePayloadCodec {
         return tileData to blockData
     }.getOrNull()
 
+    private fun ByteBuf.readEntryCount(minEntryBytes: Int, minCount: Int = 0, maxCount: Int = Int.MAX_VALUE): Int {
+        val count = readVarInt()
+        val limit = minOf(maxCount, readableBytes() / minEntryBytes)
+        require(count in minCount..limit) { "Entry count $count is out of bounds ($minCount..$limit)" }
+        return count
+    }
+
     private val blockStateCodec = XMMPStreamCodec.of(
         { buf ->
             val blockId = buf.readId().toIdentifier()
@@ -155,7 +162,7 @@ object TilePayloadCodec {
 
             val propsByName = state.properties.associateBy { it.name }
 
-            val propCount = buf.readVarInt()
+            val propCount = buf.readEntryCount(minEntryBytes = 2)
             repeat(propCount) {
                 val name = buf.readUtf()
                 val value = buf.readUtf()

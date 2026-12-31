@@ -16,7 +16,11 @@ import kotlin.math.max
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-class RegionFile(private val path: Path, private val pool: FileChannelPool) {
+class RegionFile internal constructor(
+    private val path: Path,
+    private val pool: FileChannelPool,
+    private val payloadCache: RegionPayloadCache,
+) {
     private val ioMutex = Mutex()
     private var headerLoaded = false
 
@@ -28,6 +32,8 @@ class RegionFile(private val path: Path, private val pool: FileChannelPool) {
 
     private val pending = ConcurrentHashMap<Int, Pending>()
     private val hashes = AtomicLongArray(MC_REGION_SIZE * MC_REGION_SIZE)
+
+    internal data class Delta(val chunks: BitSet, val completionRevision: Long)
 
     private data class Pending(val payload: ByteArray, val revision: Long, val hash: Long) {
         override fun equals(other: Any?) =
@@ -119,12 +125,31 @@ class RegionFile(private val path: Path, private val pool: FileChannelPool) {
     private fun index(localChunkX: Int, localChunkZ: Int) =
         localChunkX * MC_REGION_SIZE + localChunkZ
 
-    suspend fun regionRevision() = ioMutex.withLock {
-        ensureHeader()
-        maxRevision.get().takeIf { it != 0L }
+    suspend fun regionRevision(): Long? {
+        cachedRegionRevision()?.let { return it }
+        return ioMutex.withLock {
+            ensureHeader()
+            cachedRegionRevision()
+        }
     }
 
     fun cachedRegionRevision() = maxRevision.get().takeIf { it != 0L }
+
+    internal suspend fun deltaSince(cursor: Long): Delta? = ioMutex.withLock {
+        ensureHeader()
+        val revision = maxRevision.get()
+        if (revision == 0L) return@withLock null
+        if (cursor == revision) return@withLock Delta(BitSet(), revision)
+
+        // Fix 2 edge cursors exceed the raw revision and must not skip missing tiles.
+        val previous = cursor.takeIf { it in 0..revision } ?: 0L
+        val chunks = BitSet(revisions.length())
+        for (index in 0 until revisions.length()) {
+            if (revisions.get(index) > previous) chunks.set(index)
+        }
+        pending.forEach { index, chunk -> chunks.set(index, chunk.revision > previous) }
+        Delta(chunks, revision)
+    }
 
     suspend fun chunkRevision(localChunkX: Int, localChunkZ: Int): Long? {
         val idx = index(localChunkX, localChunkZ)
@@ -142,9 +167,14 @@ class RegionFile(private val path: Path, private val pool: FileChannelPool) {
 
         return ioMutex.withLock {
             ensureHeader()
+            pending[idx]?.let { return@withLock it.payload to it.revision }
 
             val rev = revisions.get(idx).takeIf { it != 0L } ?: return@withLock null
-            val payload = readFromDisk(idx) ?: return@withLock null
+            val payload = payloadCache.get(path, idx, rev) ?: run {
+                val data = readFromDisk(idx) ?: return@withLock null
+                payloadCache.put(path, idx, rev, data)
+                data
+            }
 
             payload to rev
         }
@@ -172,28 +202,18 @@ class RegionFile(private val path: Path, private val pool: FileChannelPool) {
     }
 
     suspend fun writeChunk(localChunkX: Int, localChunkZ: Int, payload: ByteArray): Long? {
-        ioMutex.withLock { ensureHeader() }
-
         val idx = index(localChunkX, localChunkZ)
         val hash = PayloadHash.of(payload)
-        var revision: Long? = null
+        return ioMutex.withLock {
+            ensureHeader()
+            val storedHash = pending[idx]?.hash ?: hashes.get(idx)
+            if (storedHash == hash) return@withLock null
 
-        pending.compute(idx) { _, cur ->
-            val storedHash = cur?.hash ?: hashes.get(idx)
-            if (storedHash == hash) {
-                cur
-            } else {
-                Pending(
-                    payload,
-                    maxRevision.updateAndGet { max(System.currentTimeMillis(), it + 1) },
-                    hash
-                ).also {
-                    revision = it.revision
-                }
-            }
+            val revision = max(System.currentTimeMillis(), maxRevision.get() + 1)
+            pending[idx] = Pending(payload, revision, hash)
+            maxRevision.set(revision)
+            revision
         }
-
-        return revision
     }
 
     suspend fun flush() {

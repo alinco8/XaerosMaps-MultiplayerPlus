@@ -1,12 +1,14 @@
 package dev.alinco8.xmmp.core
 
-import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Runnable
 
 class TickDispatcher : CoroutineDispatcher() {
-    private val queue = ConcurrentLinkedQueue<Runnable>()
+    private val lock = Any()
+    private var queue = ArrayDeque<Runnable>()
+    private var spare = ArrayDeque<Runnable>()
+    private var pumping = false
     @Volatile
     private var isClosed = false
 
@@ -14,23 +16,42 @@ class TickDispatcher : CoroutineDispatcher() {
         context: CoroutineContext,
         block: Runnable,
     ) {
-        if (isClosed) return
-
-        queue.add(block)
+        synchronized(lock) {
+            if (!isClosed) queue.addLast(block)
+        }
     }
 
     fun pump() {
-        var remaining = queue.size
-
-        while (remaining-- > 0) {
-            val task = queue.poll() ?: break
-
-            task.run()
+        val batch = synchronized(lock) {
+            if (isClosed || queue.isEmpty() || pumping) return
+            pumping = true
+            queue.also {
+                queue = spare
+                spare = it
+            }
+        }
+        try {
+            while (!isClosed && batch.isNotEmpty()) batch.removeFirst().run()
+        } finally {
+            synchronized(lock) {
+                if (isClosed) {
+                    batch.clear()
+                } else if (batch.isNotEmpty()) {
+                    // The pump aborted on an exception. Retry older tasks first next time.
+                    batch.addAll(queue)
+                    queue.clear()
+                    spare = queue
+                    queue = batch
+                }
+                pumping = false
+            }
         }
     }
 
     fun close() {
-        queue.clear()
-        isClosed = true
+        synchronized(lock) {
+            isClosed = true
+            queue.clear()
+        }
     }
 }
